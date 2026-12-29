@@ -2,7 +2,9 @@
 
 API de uma plataforma de estudos gamificada: professores cadastram matérias e sobem material de estudo (PDF, DOCX, texto, código); o sistema usa RAG (busca vetorial + LLM) para gerar atividades automaticamente a partir desse material; alunos respondem atividades em sessões de prática e acumulam uma "ofensiva" (streak) diária.
 
-> O front-end (React + Vite) vive em um repositório separado e consome esta API.
+> O [front-end](https://github.com/juantlt2811-cell/Front-End-Gameficando-Estudos) (React + Vite) vive em um repositório separado e consome esta API.
+
+> **Status:** projeto pessoal de portfólio. A API já foi publicada na Railway, mas não está no ar no momento. Para testar, rode localmente.
 
 ## Stack
 
@@ -14,6 +16,7 @@ API de uma plataforma de estudos gamificada: professores cadastram matérias e s
 - **Google Gemini** (`gemini-embedding-001`) para embeddings
 - **Groq** (`openai/gpt-oss-20b`) para geração de atividades e avaliação de respostas dissertativas
 - **SendGrid (SMTP)** para e-mails transacionais (redefinição de senha)
+- **Redis** (opcional) para contadores de rate limit e bloqueio de login
 - **xUnit + Moq + FluentAssertions** para testes
 
 ## Arquitetura
@@ -55,7 +58,7 @@ tests/
 
 ## Endpoints
 
-Todos os endpoints (exceto `auth/cadastrar` e `auth/login`) exigem `Authorization: Bearer <token>`. Onde indicado, exigem também o papel (`Professor` ou `Aluno`).
+Os endpoints exigem `Authorization: Bearer <token>`, exceto `auth/cadastrar`, `auth/login`, `auth/esqueci-senha`, `auth/redefinir-senha`, `auth/refresh` e `auth/logout`. Onde indicado, exigem também o papel (`Professor` ou `Aluno`).
 
 ### Auth (`/api/auth`)
 | Método | Rota | Descrição |
@@ -150,6 +153,8 @@ Todos os endpoints (exceto `auth/cadastrar` e `auth/login`) exigem `Authorizatio
 
 ### Pré-requisitos
 - .NET 10 SDK
+- Ferramenta do Entity Framework Core: `dotnet tool install --global dotnet-ef`
+- Docker (opcional, só para o Redis)
 - Um banco PostgreSQL com a extensão `vector` habilitada (o projeto usa o Supabase, mas qualquer Postgres com pgvector funciona)
 - Chaves de API: Google Gemini (embeddings) e Groq (geração/avaliação)
 - Uma conta SMTP (ex.: SendGrid) para e-mails — opcional em desenvolvimento, onde `FakeEmailService` é usado
@@ -166,7 +171,11 @@ dotnet user-secrets set "Jwt:ChaveSecreta" "uma-chave-bem-grande-e-aleatoria"
 dotnet user-secrets set "LlmApi:GroqKey" "sua-chave-groq"
 dotnet user-secrets set "LlmApi:EmbeddingsKey" "sua-chave-google-gemini"
 dotnet user-secrets set "Smtp:Senha" "sua-api-key-do-sendgrid"
+dotnet user-secrets set "Cadastro:CodigoProfessor" "um-codigo-qualquer"
+cd ../..
 ```
+
+O `Cadastro:CodigoProfessor` é o código pedido para criar uma conta de professor. Sem ele configurado, só é possível cadastrar alunos.
 
 As demais configurações (emissor/duração do JWT, host/porta do SMTP, origens de CORS) ficam em `appsettings.json` / `appsettings.Development.json` e podem ser sobrescritas por ambiente.
 
@@ -179,15 +188,35 @@ dotnet ef database update --project src/GameficandoEstudos.Infrastructure --star
 ### Executando a API
 
 ```bash
-dotnet run --project src/GameficandoEstudos.Api
+dotnet dev-certs https --trust   # só na primeira vez
+dotnet run --project src/GameficandoEstudos.Api --launch-profile https
 ```
 
-O Swagger fica disponível em `/swagger` no ambiente de desenvolvimento.
+A API sobe em `https://localhost:7259`, endereço que o front-end usa por padrão. No ambiente de desenvolvimento, o Swagger fica em `https://localhost:7259/swagger`.
 
 ### Testes
 
 ```bash
 dotnet test
+```
+
+## Redis (opcional)
+
+O código já permite guardar no Redis os contadores de rate limit e de bloqueio de login, para que várias réplicas da API compartilhem o mesmo estado. **Por enquanto, isso é complexidade sem uso real:** o projeto não tem um ambiente publicado com load balancer e réplicas que aproveitem o Redis. Ele foi implementado como estudo de escalabilidade e ainda não passou por teste de carga.
+
+Sem `Redis:ConnectionString`, a API funciona normalmente, com os contadores em memória.
+
+Para usar o Redis local:
+
+```bash
+docker compose up -d redis
+dotnet user-secrets set "Redis:ConnectionString" "127.0.0.1:6379" --project src/GameficandoEstudos.Api
+```
+
+O `docker-compose.yml` também tem um perfil local com 2 réplicas atrás de um Nginx, em `http://localhost:8080`. A montagem dos segredos desse perfil foi feita para Windows.
+
+```bash
+docker compose --profile cluster up -d --build
 ```
 
 ## Convenções do projeto
